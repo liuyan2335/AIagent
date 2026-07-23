@@ -1,0 +1,85 @@
+# AI Agent 智能助手 - Docker Compose 配置
+# 支持 CPU / GPU 两种部署模式
+#
+# 启动 CPU 模式:
+#   docker-compose up ai-agent-cpu
+#
+# 启动 GPU 模式 (需要 nvidia-docker):
+#   docker-compose up ai-agent-gpu
+#
+# 启动 Web UI (需额外配置):
+#   docker-compose up ai-agent-web
+
+version: "3.8"
+
+services:
+  # ============================================
+  # CPU 模式 - 适用于普通 PC 和服务器
+  # ============================================
+  ai-agent-cpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-agent:latest
+    container_name: ai-agent-cpu
+    stdin_open: true    # 交互式对话需要
+    tty: true
+    environment:
+      - MODEL_BACKEND=local_gguf
+      - N_THREADS=4       # 根据 CPU 核心数调整
+      - N_CTX=4096
+    volumes:
+      - ./data:/app/data          # 文档和模型持久化
+      - ./.env:/app/.env:ro       # 配置文件（只读）
+    command: chat
+    restart: unless-stopped
+
+  # ============================================
+  # GPU 模式 - 适用于有 NVIDIA GPU 的设备
+  # ============================================
+  ai-agent-gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu   # 需要单独编写带 CUDA 的 Dockerfile
+    image: ai-agent:gpu
+    container_name: ai-agent-gpu
+    stdin_open: true
+    tty: true
+    environment:
+      - MODEL_BACKEND=local_gguf
+      - N_GPU_LAYERS=-1      # -1 = 所有层都放在 GPU
+      - N_CTX=8192            # GPU 模式可使用更大上下文
+    volumes:
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+    command: chat
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # ============================================
+  # OpenAI API 模式 - 使用远程 API
+  # ============================================
+  ai-agent-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-agent:latest
+    container_name: ai-agent-api
+    stdin_open: true
+    tty: true
+    environment:
+      - MODEL_BACKEND=openai
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-3.5-turbo}
+    volumes:
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+    command: chat
+    restart: unless-stopped
