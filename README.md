@@ -10,6 +10,7 @@
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![LangChain](https://img.shields.io/badge/LangChain-0.3+-orange.svg)](https://github.com/langchain-ai/langchain)
 [![FAISS](https://img.shields.io/badge/FAISS-CPU-red.svg)](https://github.com/facebookresearch/faiss)
+[![SQLite](https://img.shields.io/badge/SQLite-Persistence-blue.svg)](https://www.sqlite.org/)
 
 </div>
 
@@ -23,9 +24,10 @@
 |------|----------|
 | 🔥 显存/内存占用过高 | GGUF 4-bit 量化，资源占用降低 **60%** |
 | 🚫 无私有知识库能力 | FAISS + RAG 检索增强，准确率提升 **30%** |
-| 🔄 多轮对话上下文混乱 | LangChain 对话记忆管理，上下文错乱率大幅降低 |
+| 🔄 多轮对话上下文混乱 | LangChain 对话记忆管理 + SQLite 持久化 |
 | 🐌 推理卡顿 | llama.cpp CPU 优化，推理速度提升 **35%** |
 | 📦 环境依赖冲突 | Docker 容器化，一键部署 |
+| 💾 对话无法持久保存 | SQLite 对话记录持久化，支持多会话与导出 |
 
 ## 🏗️ 系统架构
 
@@ -59,6 +61,7 @@
 ### 1. 🧠 AI Agent 智能体
 - **思维链推理 (Chain-of-Thought)**：基于 LangChain ReAct 模式，展示逐步推理过程
 - **多轮对话记忆**：支持滑动窗口记忆和摘要记忆两种模式
+- **💾 对话记录持久化 (SQLite)**：所有对话自动保存至 SQLite 数据库，支持多会话管理、历史搜索、JSON/Markdown 导出
 - **任务拆解**：自动将复杂问题分解为可执行的子任务
 - **工具调用**：集成计算器、文档搜索、文本摘要等工具
 
@@ -186,6 +189,8 @@ ai-agent/
 │   ├── model/                 # 模型加载与推理
 │   │   ├── loader.py          #   多后端模型加载器
 │   │   └── inference.py       #   推理引擎
+│   ├── storage/               # 存储模块 (SQLite)
+│   │   └── chat_history_db.py #   对话历史数据库
 │   └── ui/
 │       └── cli.py             # 命令行交互界面
 ├── scripts/
@@ -214,6 +219,40 @@ ai-agent/
 | `SIMILARITY_THRESHOLD` | 检索相似度阈值 | 0.65 |
 | `MAX_ITERATIONS` | Agent 最大推理轮次 | 5 |
 | `MEMORY_TYPE` | 记忆类型: buffer_window / summary | buffer_window |
+| `AUTO_SAVE_CHAT` | 自动保存对话到 SQLite | true |
+| `CHAT_DB_PATH` | SQLite 数据库文件路径 | ./data/chat_history.db |
+
+### 💾 对话持久化 (SQLite)
+
+v1.1.0 新增对话记录 SQLite 持久化功能，所有对话自动保存。
+
+**交互式命令**（在对话中使用）:
+| 命令 | 说明 |
+|------|------|
+| `/sessions` | 列出所有历史会话 |
+| `/new` | 创建新会话 |
+| `/load <id>` | 载入历史会话继续对话 |
+| `/export [json\|md]` | 导出当前会话 |
+| `/searchhist <关键词>` | 搜索历史消息 |
+| `/dbstats` | 查看数据库统计 |
+
+**Python API**:
+```python
+from src.storage.chat_history_db import ChatHistoryDB
+
+db = ChatHistoryDB()
+
+# 列出所有会话
+sessions = db.list_sessions()
+for s in sessions:
+    print(f"{s['id'][:8]}... {s['title']} ({s['message_count']}条)")
+
+# 搜索历史
+results = db.search_messages("机器学习")
+
+# 导出会话
+db.export_session_to_file(session_id, "chat_export.md", format="markdown")
+```
 
 ## 🎯 使用示例
 
@@ -310,7 +349,7 @@ python -m pytest tests/ --cov=src --cov-report=html
 - [ ] Web UI (Gradio/Streamlit)
 - [ ] 支持多模态文档 (图片 OCR)
 - [ ] Agent 并行工具调用
-- [ ] 对话记录持久化 (SQLite)
+- [x] ~~对话记录持久化 (SQLite)~~ ✅ 已完成 (v1.1.0)
 - [ ] RESTful API 接口 (FastAPI)
 - [ ] 模型热切换
 - [ ] 检索重排序 (Reranker)

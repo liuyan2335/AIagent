@@ -183,18 +183,32 @@ class AIAgent:
 
         try:
             result = self.executor.invoke({"input": query})
+            answer = result.get("output", "")
+            tool_calls = self.callback.tool_calls
+
+            # 自动保存本轮对话到 SQLite
+            try:
+                self.memory_manager.add_exchange(query, answer, tool_calls)
+            except Exception as e:
+                logger.debug(f"保存对话到 SQLite 失败: {e}")
 
             return {
                 "query": query,
-                "answer": result.get("output", ""),
+                "answer": answer,
                 "intermediate_steps": result.get("intermediate_steps", []),
-                "tool_calls": self.callback.tool_calls,
+                "tool_calls": tool_calls,
             }
         except Exception as e:
             logger.error(f"Agent 执行出错: {e}")
+            error_answer = f"抱歉，处理您的问题时出现了错误: {str(e)}"
+            # 保存错误信息
+            try:
+                self.memory_manager.add_exchange(query, error_answer)
+            except Exception:
+                pass
             return {
                 "query": query,
-                "answer": f"抱歉，处理您的问题时出现了错误: {str(e)}",
+                "answer": error_answer,
                 "intermediate_steps": [],
                 "tool_calls": [],
             }
@@ -208,18 +222,31 @@ class AIAgent:
 
         try:
             result = await self.executor.ainvoke({"input": query})
+            answer = result.get("output", "")
+            tool_calls = self.callback.tool_calls
+
+            # 自动保存本轮对话到 SQLite
+            try:
+                self.memory_manager.add_exchange(query, answer, tool_calls)
+            except Exception as e:
+                logger.debug(f"保存对话到 SQLite 失败: {e}")
 
             return {
                 "query": query,
-                "answer": result.get("output", ""),
+                "answer": answer,
                 "intermediate_steps": result.get("intermediate_steps", []),
-                "tool_calls": self.callback.tool_calls,
+                "tool_calls": tool_calls,
             }
         except Exception as e:
             logger.error(f"Agent 执行出错: {e}")
+            error_answer = f"处理出错: {str(e)}"
+            try:
+                self.memory_manager.add_exchange(query, error_answer)
+            except Exception:
+                pass
             return {
                 "query": query,
-                "answer": f"处理出错: {str(e)}",
+                "answer": error_answer,
                 "intermediate_steps": [],
                 "tool_calls": [],
             }
@@ -250,6 +277,15 @@ class AIAgent:
     def conversation_history(self) -> List[Dict[str, str]]:
         """获取对话历史"""
         return self.memory_manager.get_history()
+
+    @property
+    def session_id(self) -> Optional[str]:
+        """获取当前 SQLite 会话 ID"""
+        return self.memory_manager.session_id
+
+    def get_db(self):
+        """获取数据库实例（供 CLI 使用）"""
+        return self.memory_manager.db
 
 
 __all__ = ["AIAgent", "AgentCallbackHandler"]

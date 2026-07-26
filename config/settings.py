@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     RETRIEVAL_TOP_K: int = 4
     SIMILARITY_THRESHOLD: float = 0.65
 
+    # ============ 存储配置 ============
+    CHAT_DB_PATH: str = "./data/chat_history.db"
+    AUTO_SAVE_CHAT: bool = True
+
     # ============ Agent 配置 ============
     MAX_ITERATIONS: int = 5
     MEMORY_TYPE: Literal["buffer_window", "summary"] = "buffer_window"
@@ -67,6 +71,15 @@ class Settings(BaseSettings):
         if not path.is_absolute():
             path = self.project_root / path
         path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    @property
+    def resolved_chat_db_path(self) -> Path:
+        """解析后的对话数据库路径"""
+        path = Path(self.CHAT_DB_PATH)
+        if not path.is_absolute():
+            path = self.project_root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
         return path.resolve()
 
 

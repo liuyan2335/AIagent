@@ -70,14 +70,14 @@ def get_agent():
 def print_banner():
     """打印欢迎横幅"""
     banner = """
-+==================================================+
-|       AI Agent 智能助手  v1.0.0                  |
-|                                                  |
-|  基于 LangChain + FAISS + GGUF 量化              |
-|  支持 思维链推理 · 多轮记忆 · RAG 文档问答       |
-|                                                  |
-|  输入 /help 查看命令  输入 /quit 退出            |
-+==================================================+
++=========================================================+
+|       AI Agent 智能助手  v1.1.0                         |
+|                                                         |
+|  基于 LangChain + FAISS + GGUF 量化 + SQLite 持久化     |
+|  支持 思维链推理 · 多轮记忆 · RAG 文档问答 · 对话存储   |
+|                                                         |
+|  输入 /help 查看命令  输入 /quit 退出                   |
++=========================================================+
 """
     console.print(banner, style="bold cyan")
 
@@ -93,18 +93,25 @@ def chat():
 
     支持的功能:
     - 思维链推理与任务拆解
-    - 多轮对话记忆
+    - 多轮对话记忆（SQLite 持久化）
     - 工具调用（计算器、文档搜索等）
     - RAG 知识库问答
+    - 对话历史管理与导出
 
     命令:
-    /help    - 查看帮助
-    /stats   - 查看状态
-    /reset   - 重置对话
-    /history - 查看对话历史
-    /rag <q> - RAG 增强问答
-    /search  - 搜索知识库
-    /quit    - 退出
+    /help       - 查看帮助
+    /stats      - 查看状态
+    /reset      - 重置对话
+    /history    - 查看对话历史
+    /sessions   - 历史会话列表
+    /new        - 创建新会话
+    /load <id>  - 载入历史会话
+    /export     - 导出当前会话
+    /searchhist - 搜索历史消息
+    /dbstats    - 数据库统计
+    /rag <q>    - RAG 增强问答
+    /search     - 搜索知识库
+    /quit       - 退出
     """
     print_banner()
 
@@ -383,9 +390,10 @@ def stats():
 @app.command()
 def version():
     """显示版本信息"""
-    console.print("AI Agent 智能助手 v1.0.0")
-    console.print("基于 LangChain + FAISS + llama.cpp")
+    console.print("AI Agent 智能助手 v1.1.0")
+    console.print("基于 LangChain + FAISS + llama.cpp + SQLite")
     console.print("支持 Qwen2-7B / Llama3-8B GGUF 量化部署")
+    console.print("新增: 对话记录 SQLite 持久化 · 多会话管理 · 历史导出")
 
 
 # ============================================
@@ -394,29 +402,39 @@ def version():
 
 def handle_command(cmd: str, agent) -> Optional[str]:
     """处理交互式对话中的命令"""
-    cmd = cmd.lower().strip()
+    cmd_lower = cmd.lower().strip()
 
-    if cmd in ("/quit", "/exit", "/q"):
+    if cmd_lower in ("/quit", "/exit", "/q"):
         return "EXIT"
 
-    elif cmd in ("/help", "/h"):
+    elif cmd_lower in ("/help", "/h"):
         help_text = """
-[bold]可用命令:[/bold]
-  [cyan]/help[/]    - 显示帮助
-  [cyan]/stats[/]   - 系统状态
-  [cyan]/reset[/]   - 重置对话记忆
-  [cyan]/history[/] - 查看对话历史
-  [cyan]/search <关键词>[/] - 搜索知识库
-  [cyan]/quit[/]    - 退出
+[bold]对话命令:[/bold]
+  [cyan]/help[/]       - 显示帮助
+  [cyan]/reset[/]      - 重置当前会话记忆
+  [cyan]/history[/]    - 查看当前对话历史
+  [cyan]/quit[/]       - 退出
+
+[bold]会话管理 (SQLite):[/bold]
+  [cyan]/sessions[/]   - 列出所有历史会话
+  [cyan]/new[/]        - 创建新会话
+  [cyan]/load <id>[/]  - 载入指定会话
+  [cyan]/export [json|md][/] - 导出当前会话
+  [cyan]/searchhist <词>[/]  - 搜索历史消息
+  [cyan]/dbstats[/]    - 数据库统计信息
+
+[bold]知识库:[/bold]
+  [cyan]/search <关键词>[/] - FAISS 知识库搜索
 
 [bold]示例:[/bold]
   直接输入问题即可进行对话
-  复杂问题 Agent 会自动拆解
+  /load abc123-def   载入历史会话继续对话
+  /export md         导出当前对话为 Markdown
 """
         console.print(Panel(help_text, title="帮助"))
         return None
 
-    elif cmd in ("/stats", "/s"):
+    elif cmd_lower in ("/stats", "/s"):
         try:
             engine = get_engine()
             engine.print_stats()
@@ -424,20 +442,48 @@ def handle_command(cmd: str, agent) -> Optional[str]:
             console.print("[yellow]引擎未初始化[/yellow]")
         return None
 
-    elif cmd in ("/reset", "/r"):
+    elif cmd_lower in ("/reset", "/r"):
         agent.reset_memory()
-        console.print("[green]✅ 对话记忆已重置[/green]")
+        console.print("[green]✅ 对话记忆已重置（数据库记录保留）[/green]")
         return None
 
-    elif cmd in ("/history", "/hist"):
+    elif cmd_lower in ("/history", "/hist"):
         history = agent.get_memory_summary()
         if history:
             console.print(Panel(history, title="对话历史摘要"))
         else:
             console.print("[dim]暂无对话历史[/dim]")
+        # 显示会话 ID
+        if agent.session_id:
+            console.print(f"[dim]当前会话 ID: {agent.session_id}[/dim]")
         return None
 
-    elif cmd.startswith("/search"):
+    # ============ 会话管理命令 ============
+
+    elif cmd_lower in ("/sessions", "/sess", "/ls"):
+        return _cmd_list_sessions(agent)
+
+    elif cmd_lower in ("/new", "/n"):
+        return _cmd_new_session(agent)
+
+    elif cmd_lower.startswith("/load") or cmd_lower.startswith("/l "):
+        session_id = cmd.replace("/load", "").replace("/l", "").strip()
+        return _cmd_load_session(agent, session_id)
+
+    elif cmd_lower.startswith("/export"):
+        fmt = cmd_lower.replace("/export", "").strip() or "json"
+        return _cmd_export_session(agent, fmt)
+
+    elif cmd_lower.startswith("/searchhist"):
+        keyword = cmd.replace("/searchhist", "").strip()
+        return _cmd_search_history(agent, keyword)
+
+    elif cmd_lower in ("/dbstats", "/db"):
+        return _cmd_db_stats(agent)
+
+    # ============ 知识库搜索 ============
+
+    elif cmd_lower.startswith("/search"):
         query = cmd.replace("/search", "").strip()
         if query:
             try:
@@ -459,6 +505,195 @@ def handle_command(cmd: str, agent) -> Optional[str]:
         console.print(f"[yellow]未知命令: {cmd}[/yellow] (输入 /help 查看帮助)")
 
     return None
+
+
+# ============================================
+# 会话管理命令实现
+# ============================================
+
+def _cmd_list_sessions(agent) -> None:
+    """列出所有历史会话"""
+    db = agent.get_db()
+    if not db:
+        console.print("[yellow]数据库未启用，请检查配置 AUTO_SAVE_CHAT=true[/yellow]")
+        return
+
+    sessions = db.list_sessions(limit=30)
+    if not sessions:
+        console.print("[dim]暂无历史会话[/dim]")
+        return
+
+    table = Table(title="📋 历史会话列表", show_lines=False)
+    table.add_column("ID (简写)", style="dim", width=12)
+    table.add_column("标题", style="cyan", max_width=40)
+    table.add_column("消息数", justify="right", width=7)
+    table.add_column("更新时间", style="dim", width=20)
+
+    current_id = agent.session_id
+
+    for s in sessions:
+        short_id = s["id"][:8] + "..."
+        marker = " [green]◀ 当前[/green]" if s["id"] == current_id else ""
+        title = (s.get("title") or "新对话")[:40] + marker
+        table.add_row(
+            short_id,
+            title,
+            str(s.get("message_count", 0)),
+            s.get("updated_at", "")[:19].replace("T", " "),
+        )
+
+    console.print(table)
+    console.print("[dim]使用 /load <id> 载入会话 (ID 可简写为前8位)[/dim]")
+
+
+def _cmd_new_session(agent) -> None:
+    """创建新会话"""
+    agent.reset_memory()
+    # 创建新的 SQLite 会话
+    db = agent.get_db()
+    if db:
+        new_id = db.create_session()
+        agent.memory_manager._session_id = new_id
+        console.print(f"[green]✅ 新会话已创建: {new_id}[/green]")
+    else:
+        console.print("[yellow]数据库未启用，仅清空了内存中的对话[/yellow]")
+
+
+def _cmd_load_session(agent, session_id: str) -> None:
+    """从数据库载入历史会话"""
+    if not session_id:
+        console.print("[red]请指定会话 ID: /load <id>[/red]")
+        console.print("[dim]提示: 使用 /sessions 查看可用会话，ID 可简写[/dim]")
+        return
+
+    db = agent.get_db()
+    if not db:
+        console.print("[yellow]数据库未启用[/yellow]")
+        return
+
+    # 支持 ID 简写（前8位匹配）
+    actual_id = session_id
+    if len(session_id) < 32:
+        sessions = db.list_sessions(limit=50)
+        matches = [s for s in sessions if s["id"].startswith(session_id)]
+        if len(matches) == 0:
+            console.print(f"[red]未找到匹配的会话: {session_id}[/red]")
+            return
+        elif len(matches) > 1:
+            console.print(f"[yellow]找到多个匹配会话，请使用更长的 ID 前缀:[/yellow]")
+            for m in matches:
+                console.print(f"  [dim]{m['id']}[/dim] - {m.get('title', '?')}")
+            return
+        actual_id = matches[0]["id"]
+
+    try:
+        # 从数据库载入历史
+        count = agent.memory_manager.load_from_db(actual_id)
+        session = db.get_session(actual_id)
+        title = session.get("title", "?") if session else "?"
+
+        console.print(
+            f"[green]✅ 已载入会话: [bold]{title}[/bold][/green]"
+        )
+        console.print(f"[dim]ID: {actual_id} | 消息数: {count}[/dim]")
+        console.print("[dim]对话上下文已恢复，可直接继续对话[/dim]")
+    except Exception as e:
+        console.print(f"[red]载入失败: {e}[/red]")
+
+
+def _cmd_export_session(agent, fmt: str) -> None:
+    """导出当前会话到文件"""
+    db = agent.get_db()
+    session_id = agent.session_id
+
+    if not db or not session_id:
+        console.print("[yellow]没有可导出的会话[/yellow]")
+        return
+
+    if fmt not in ("json", "md", "markdown"):
+        console.print("[yellow]导出格式应为 json 或 md[/yellow]")
+        return
+
+    ext = "json" if fmt == "json" else "md"
+    fmt_name = "json" if fmt == "json" else "markdown"
+
+    # 导出到 data/exports/ 目录
+    export_dir = Path("data/exports")
+    export_dir.mkdir(parents=True, exist_ok=True)
+
+    session = db.get_session(session_id)
+    safe_title = (session.get("title") or "export").replace(" ", "_")[:30] if session else "export"
+    filename = f"{safe_title}_{session_id[:8]}.{ext}"
+    output_path = export_dir / filename
+
+    try:
+        db.export_session_to_file(session_id, str(output_path), format=fmt_name)
+        console.print(f"[green]✅ 会话已导出到: {output_path}[/green]")
+    except Exception as e:
+        console.print(f"[red]导出失败: {e}[/red]")
+
+
+def _cmd_search_history(agent, keyword: str) -> None:
+    """搜索历史消息"""
+    if not keyword:
+        console.print("[red]请输入搜索关键词: /searchhist <关键词>[/red]")
+        return
+
+    db = agent.get_db()
+    if not db:
+        console.print("[yellow]数据库未启用[/yellow]")
+        return
+
+    results = db.search_messages(keyword, limit=15)
+    if not results:
+        console.print(f"[yellow]未找到包含 '{keyword}' 的消息[/yellow]")
+        return
+
+    console.print(f"\n[bold]🔍 搜索 '{keyword}' 结果 ({len(results)} 条):[/bold]\n")
+
+    for i, r in enumerate(results, 1):
+        role_icon = {"user": "👤", "assistant": "🤖"}.get(r["role"], "❓")
+        session_title = r.get("session_title", "?")
+        time_str = r["created_at"][:19].replace("T", " ") if r.get("created_at") else "?"
+        content = r["content"][:150] + ("..." if len(r.get("content", "")) > 150 else "")
+        # 高亮关键词
+        content = content.replace(keyword, f"[bold yellow]{keyword}[/bold yellow]")
+
+        console.print(
+            f"[cyan]{i}.[/cyan] {role_icon} [dim]{time_str}[/dim] "
+            f"[[{session_title}]]"
+        )
+        console.print(f"    {content}\n")
+
+
+def _cmd_db_stats(agent) -> None:
+    """显示数据库统计信息"""
+    db = agent.get_db()
+    if not db:
+        console.print("[yellow]数据库未启用[/yellow]")
+        return
+
+    stats = db.get_stats()
+
+    console.print("\n[bold]📊 SQLite 数据库统计[/bold]")
+    console.print(f"  会话总数:   {stats['session_count']}")
+    console.print(f"  消息总数:   {stats['message_count']}")
+    console.print(f"  预估 Token: {stats['estimated_tokens']:,}")
+    console.print(f"  数据库大小: {stats['db_size_mb']} MB")
+    console.print(f"  存储路径:   {stats['db_path']}")
+
+    # 最活跃会话
+    sessions = db.list_sessions(limit=5)
+    if sessions:
+        console.print("\n  [bold]最近会话:[/bold]")
+        for s in sessions[:5]:
+            short_id = s["id"][:8] + "..."
+            title = (s.get("title") or "新对话")[:35]
+            msg_count = s.get("message_count", 0)
+            updated = s.get("updated_at", "")[:19].replace("T", " ")
+            console.print(f"    [dim]{short_id}[/] {title} [dim]({msg_count}条, {updated})[/dim]")
+
+    console.print()
 
 
 # ============================================

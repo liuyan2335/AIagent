@@ -25,6 +25,12 @@ data/vectorstores/
 *.faiss
 *.pkl
 
+# SQLite databases
+data/chat_history.db
+data/exports/
+*.db-journal
+*.db-wal
+
 # Environment
 .env
 .env.local
