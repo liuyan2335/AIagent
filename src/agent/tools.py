@@ -6,6 +6,7 @@ Agent 工具集
 - TaskDecompositionTool: 复杂任务拆解
 - CalculatorTool: 数学计算
 - TextSummaryTool: 文本摘要
+- ImageOCRTool: 图片文字识别 (多模态文档)
 """
 
 import logging
@@ -37,6 +38,10 @@ class CalculatorInput(BaseModel):
 
 class TextSummaryInput(BaseModel):
     text: str = Field(description="需要总结的长文本")
+
+
+class ImageOCRInput(BaseModel):
+    image_path: str = Field(description="待识别的图片文件路径，如 'data/images/report.png'")
 
 
 # ============================================
@@ -346,12 +351,118 @@ class TextSummaryTool(BaseTool):
 
 
 # ============================================
+# 图片 OCR 工具 (多模态文档支持)
+# ============================================
+
+class ImageOCRTool(BaseTool):
+    """
+    图片文字识别工具
+
+    使用 OCR 引擎从图片中提取文字内容，支持:
+    - 常见图片格式: PNG, JPG, BMP, TIFF, WEBP
+    - 多语言混合识别 (中文 + 英文)
+    - 自动预处理 (灰度化、增强、降噪)
+    - 图片型 PDF 的 OCR
+
+    适用场景:
+    - 扫描文档/发票/合同的信息提取
+    - 截图的文字提取
+    - 包含嵌入文字的社交媒体图片
+    - 手写笔记的识别
+    """
+
+    name: str = "image_ocr"
+    description: str = (
+        "从图片文件中提取文字内容。"
+        "使用 OCR (光学字符识别) 技术识别图片中的文字，"
+        "支持中文、英文等多语言混合识别。"
+        "适用于扫描文档、发票、合同、截图等含文字图片。"
+        "输入: 图片文件的完整路径"
+    )
+    args_schema: Type[BaseModel] = ImageOCRInput
+
+    _ocr_engine = None
+
+    @property
+    def ocr_engine(self):
+        if self._ocr_engine is None:
+            try:
+                from src.rag.ocr_engine import OCREngine
+                self._ocr_engine = OCREngine()
+                logger.info("图片 OCR 工具: OCREngine 已加载")
+            except Exception as e:
+                logger.warning(f"图片 OCR 工具: OCREngine 加载失败 ({e})")
+                self._ocr_engine = None
+        return self._ocr_engine
+
+    def _run(self, image_path: str) -> str:
+        """执行图片 OCR 识别"""
+        logger.info(f"🔍 图片 OCR: {image_path}")
+
+        from pathlib import Path
+
+        input_path = Path(image_path)
+
+        # 检查文件是否存在
+        if not input_path.exists():
+            # 尝试相对路径
+            alt_path = Path("data/documents") / image_path
+            if alt_path.exists():
+                image_path = str(alt_path)
+            else:
+                return (
+                    f"图片文件不存在: {image_path}\n"
+                    f"请确保路径正确。支持的格式: PNG, JPG, BMP, TIFF, WEBP\n"
+                    f"提示: 可尝试将图片放到 data/documents/ 目录下。"
+                )
+
+        # 检查 OCR 引擎
+        if self.ocr_engine is None or not self.ocr_engine.is_available:
+            return (
+                "OCR 引擎未初始化。请安装 OCR 依赖:\n"
+                "  1. pip install pytesseract Pillow\n"
+                "  2. 安装 Tesseract 系统程序:\n"
+                "     - Windows: https://github.com/UB-Mannheim/tesseract/wiki\n"
+                "     - Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim\n"
+                "     - Mac: brew install tesseract tesseract-lang\n"
+                "  或使用 EasyOCR (无需系统依赖):\n"
+                "  pip install easyocr"
+            )
+
+        try:
+            text = self.ocr_engine.extract_text(str(image_path))
+
+            if not text.strip():
+                return f"图片 [{input_path.name}] 中未识别到文字内容。\n请确认图片中包含清晰的文字。"
+
+            # 截断过长的文本
+            max_display = 5000
+            if len(text) > max_display:
+                text_preview = text[:max_display] + f"\n\n... (共 {len(text)} 字符，已截断显示前 {max_display} 字符)"
+            else:
+                text_preview = text
+
+            return (
+                f"图片 [{input_path.name}] OCR 识别结果 "
+                f"(引擎: {self.ocr_engine.backend}):\n\n"
+                f"{text_preview}"
+            )
+
+        except Exception as e:
+            return f"图片 OCR 识别失败: {str(e)}"
+
+    async def _arun(self, image_path: str) -> str:
+        return self._run(image_path)
+
+
+# ============================================
 # 工具工厂函数
 # ============================================
 
 def get_agent_tools(
     include_rag: bool = True,
     include_calculator: bool = True,
+    include_ocr: bool = True,
 ) -> List[BaseTool]:
     """
     获取 Agent 工具集
@@ -359,6 +470,7 @@ def get_agent_tools(
     Args:
         include_rag: 是否包含 RAG 文档检索工具
         include_calculator: 是否包含计算器工具
+        include_ocr: 是否包含图片 OCR 工具 (v1.2.0 新增)
 
     Returns:
         工具列表
@@ -375,6 +487,13 @@ def get_agent_tools(
     if include_rag:
         tools.append(DocumentSearchTool())
 
+    # 图片 OCR（可选，v1.2.0 新增）
+    if include_ocr:
+        try:
+            tools.append(ImageOCRTool())
+        except Exception as e:
+            logger.debug(f"跳过 ImageOCRTool: {e}")
+
     # 计算器（可选）
     if include_calculator:
         tools.append(CalculatorTool())
@@ -388,5 +507,6 @@ __all__ = [
     "TaskDecompositionTool",
     "CalculatorTool",
     "TextSummaryTool",
+    "ImageOCRTool",
     "get_agent_tools",
 ]

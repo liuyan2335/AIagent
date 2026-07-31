@@ -11,6 +11,7 @@
 [![LangChain](https://img.shields.io/badge/LangChain-0.3+-orange.svg)](https://github.com/langchain-ai/langchain)
 [![FAISS](https://img.shields.io/badge/FAISS-CPU-red.svg)](https://github.com/facebookresearch/faiss)
 [![SQLite](https://img.shields.io/badge/SQLite-Persistence-blue.svg)](https://www.sqlite.org/)
+[![OCR](https://img.shields.io/badge/OCR-Tesseract%7CEasyOCR-success.svg)](https://github.com/tesseract-ocr/tesseract)
 
 </div>
 
@@ -28,32 +29,38 @@
 | 🐌 推理卡顿 | llama.cpp CPU 优化，推理速度提升 **35%** |
 | 📦 环境依赖冲突 | Docker 容器化，一键部署 |
 | 💾 对话无法持久保存 | SQLite 对话记录持久化，支持多会话与导出 |
+| 🖼️ 图片/扫描版文档无法检索 | OCR 多模态文档引擎，图片文字提取入库 |
 
 ## 🏗️ 系统架构
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                    CLI / API 层                      │
-│            (Rich 终端界面 / Typer 命令行)            │
-├─────────────────────────────────────────────────────┤
-│                  AI Agent 核心层                     │
-│  ┌─────────────┐  ┌──────────┐  ┌───────────────┐  │
-│  │ 思维链推理   │  │ 任务拆解  │  │ 多轮对话记忆  │  │
-│  │ (ReAct)     │  │ (Decomp) │  │ (Memory)      │  │
-│  └─────────────┘  └──────────┘  └───────────────┘  │
-├─────────────────────────────────────────────────────┤
-│                   RAG 检索增强层                     │
-│  ┌──────────┐  ┌──────────┐  ┌──────────────────┐  │
-│  │ 文档解析  │  │ 文本切片  │  │ FAISS 向量检索   │  │
-│  │ PDF/TXT  │  │ (Chunk)  │  │ (Similarity)     │  │
-│  └──────────┘  └──────────┘  └──────────────────┘  │
-├─────────────────────────────────────────────────────┤
-│                    模型推理层                        │
-│  ┌──────────────┐  ┌──────────┐  ┌──────────────┐  │
-│  │ llama.cpp    │  │ OpenAI   │  │ Ollama       │  │
-│  │ (GGUF 量化)  │  │ (API)    │  │ (本地服务)    │  │
-│  └──────────────┘  └──────────┘  └──────────────┘  │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│                      CLI / API 层                             │
+│              (Rich 终端界面 / Typer 命令行)                   │
+├──────────────────────────────────────────────────────────────┤
+│                    AI Agent 核心层                            │
+│  ┌─────────────┐  ┌──────────┐  ┌─────────────────────────┐ │
+│  │ 思维链推理   │  │ 任务拆解  │  │ 多轮对话记忆 (SQLite)   │ │
+│  │ (ReAct)     │  │ (Decomp) │  │ (Memory + ChatHistoryDB) │ │
+│  └─────────────┘  └──────────┘  └─────────────────────────┘ │
+├──────────────────────────────────────────────────────────────┤
+│                     RAG 检索增强层                            │
+│  ┌──────────┐  ┌──────────┐  ┌──────────────────┐           │
+│  │ 文档解析  │  │ 文本切片  │  │ FAISS 向量检索   │           │
+│  │ PDF/TXT  │  │ (Chunk)  │  │ (Similarity)     │           │
+│  │ DOCX/图片 │  │          │  │                  │           │
+│  └──────────┘  └──────────┘  └──────────────────┘           │
+│  ┌──────────────────────────────────────────────┐            │
+│  │  OCR 多模态引擎 (v1.2.0)                    │            │
+│  │  Tesseract OCR | EasyOCR | 图片预处理       │            │
+│  └──────────────────────────────────────────────┘            │
+├──────────────────────────────────────────────────────────────┤
+│                      模型推理层                               │
+│  ┌──────────────┐  ┌──────────┐  ┌────────────────────────┐ │
+│  │ llama.cpp    │  │ OpenAI   │  │ Ollama                 │ │
+│  │ (GGUF 量化)  │  │ (API)    │  │ (本地服务)              │ │
+│  └──────────────┘  └──────────┘  └────────────────────────┘ │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ## ✨ 核心功能
@@ -65,8 +72,11 @@
 - **任务拆解**：自动将复杂问题分解为可执行的子任务
 - **工具调用**：集成计算器、文档搜索、文本摘要等工具
 
-### 2. 📚 RAG 检索增强
-- **多格式文档解析**：支持 PDF、TXT、Markdown、DOCX
+### 2. 📚 RAG 检索增强 + 🖼️ 多模态文档 OCR
+- **多格式文档解析**：支持 PDF、TXT、Markdown、DOCX、**图片(PNG/JPG/BMP/TIFF/WEBP)**
+- **图片 OCR 文字提取**：基于 Tesseract / EasyOCR 的双后端 OCR 引擎
+- **扫描版 PDF 支持**：自动检测无文本层 PDF，渲染页面后 OCR 识别
+- **图片预处理**：灰度化、对比度增强、降噪、锐化，提升识别准确率
 - **智能文本切片**：递归字符分割 + 重叠控制，保证语义完整
 - **FAISS 向量检索**：高性能相似度搜索，支持阈值过滤
 - **上下文增强生成**：检索结果自动注入 Prompt，缓解模型幻觉
@@ -139,7 +149,7 @@ python main.py
 # 单次问答
 python main.py ask "什么是机器学习?"
 
-# 导入文档到知识库
+# 导入文档到知识库 (含图片OCR)
 python main.py ingest ./data/documents/
 
 # RAG 增强问答
@@ -147,6 +157,13 @@ python main.py rag "根据文档，项目的主要功能是什么？"
 
 # 搜索知识库
 python main.py search "AI Agent"
+
+# 图片 OCR 文字提取
+python main.py ocr ./data/images/report.png
+python main.py ocr ./data/images/ --lang chi_sim,eng
+
+# 查看 OCR 引擎状态
+python main.py ocrstatus
 
 # 查看帮助
 python main.py --help
@@ -180,9 +197,10 @@ ai-agent/
 │   ├── agent/                 # AI Agent 核心
 │   │   ├── agent.py           #   ReAct Agent 实现
 │   │   ├── memory.py          #   对话记忆管理
-│   │   └── tools.py           #   工具集 (检索/计算/拆解)
-│   ├── rag/                   # RAG 检索增强
-│   │   ├── document_loader.py #   多格式文档解析
+│   │   └── tools.py           #   工具集 (检索/计算/OCR/拆解)
+│   ├── rag/                   # RAG 检索增强 + 多模态 OCR
+│   │   ├── document_loader.py #   多格式文档解析 (PDF/TXT/MD/DOCX/图片)
+│   │   ├── ocr_engine.py      #   OCR 引擎 (Tesseract/EasyOCR) [NEW]
 │   │   ├── chunker.py         #   文本切片
 │   │   ├── vectorstore.py     #   FAISS 向量存储
 │   │   └── retriever.py       #   检索器 (一站式接口)
@@ -198,10 +216,11 @@ ai-agent/
 │   └── quantize.py            # 量化工具
 ├── data/
 │   ├── documents/             # 文档存放目录
+│   ├── images/                # 图片/截图存放目录 [NEW]
 │   └── models/                # 模型存放目录
 └── tests/                     # 测试用例
     ├── test_agent.py
-    ├── test_rag.py
+    ├── test_rag.py            # (含 OCR 测试)
     └── test_model.py
 ```
 
@@ -221,6 +240,12 @@ ai-agent/
 | `MEMORY_TYPE` | 记忆类型: buffer_window / summary | buffer_window |
 | `AUTO_SAVE_CHAT` | 自动保存对话到 SQLite | true |
 | `CHAT_DB_PATH` | SQLite 数据库文件路径 | ./data/chat_history.db |
+| `OCR_BACKEND` | OCR 后端: tesseract / easyocr | tesseract |
+| `OCR_LANGUAGES` | OCR 识别语言列表 | ["chi_sim", "eng"] |
+| `TESSERACT_CMD` | Tesseract 可执行文件路径 (空=自动检测) | "" |
+| `OCR_DPI` | PDF 页面渲染 DPI | 300 |
+| `OCR_PREPROCESS` | 图片预处理开关 | true |
+| `OCR_SCANNED_PDF_MODE` | 对无文本层 PDF 自动 OCR | true |
 
 ### 💾 对话持久化 (SQLite)
 
@@ -255,6 +280,48 @@ db.export_session_to_file(session_id, "chat_export.md", format="markdown")
 ```
 
 ## 🎯 使用示例
+
+### 🖼️ 多模态文档 OCR (v1.2.0)
+
+```bash
+# 单张图片 OCR
+python main.py ocr data/images/contract.png
+
+# 指定识别语言 (中文+英文)
+python main.py ocr scan.jpg --lang chi_sim,eng
+
+# 使用 EasyOCR 后端 (无需系统依赖)
+python main.py ocr scan.jpg --backend easyocr
+
+# 批量识目录下所有图片
+python main.py ocr data/images/
+
+# 检查 OCR 引擎状态
+python main.py ocrstatus
+```
+
+**OCR 引擎对比:**
+
+| 特性 | Tesseract | EasyOCR |
+|------|-----------|---------|
+| 安装 | 需要系统级程序 | `pip install easyocr` |
+| 速度 | ⚡ 快速 | 🐢 较慢 (CPU) |
+| 中文准确率 | ★★★★☆ | ★★★★★ |
+| 资源占用 | 低 | 中等 (首次需下载模型) |
+| 依赖 | 系统程序 | 纯 Python |
+
+**安装 Tesseract (推荐):**
+```bash
+# Windows: 下载安装包
+# https://github.com/UB-Mannheim/tesseract/wiki
+# 安装时务必勾选中文语言包 (Chinese Simplified)
+
+# Ubuntu/Debian
+sudo apt install tesseract-ocr tesseract-ocr-chi-sim
+
+# macOS
+brew install tesseract tesseract-lang
+```
 
 ### Python API 调用
 
@@ -294,7 +361,7 @@ from src.model.inference import InferenceEngine
 
 engine = InferenceEngine()
 
-# 导入文档
+# 导入文档 (包含图片 OCR)
 engine.retriever.ingest("./docs/")
 
 # RAG 增强问答
@@ -302,6 +369,33 @@ result = engine.rag_generate("项目使用了哪些技术栈？")
 print(f"回答: {result.response}")
 print(f"推理耗时: {result.inference_time_ms}ms")
 print(f"参考上下文: {result.rag_context[:500]}...")
+```
+
+### 图片 OCR
+
+```python
+from src.rag.ocr_engine import OCREngine
+
+# 使用 Tesseract (默认)
+engine = OCREngine(backend="tesseract", languages=["chi_sim", "eng"])
+
+# 提取图片文字
+text = engine.extract_text("data/images/contract.png")
+print(text)
+
+# 批量提取
+results = engine.batch_extract(["img1.png", "img2.jpg"])
+for path, text in results:
+    print(f"{path}: {len(text)} 字符")
+
+# 查看引擎状态
+engine.print_status()
+
+# 文档加载器集成: 加载图片后 OCR 文本可直接入库
+from src.rag.document_loader import DocumentLoader
+loader = DocumentLoader()
+docs = loader.load("data/images/scan.png")  # 自动 OCR
+print(docs[0].page_content[:200])
 ```
 
 ## 🧪 运行测试
@@ -339,15 +433,17 @@ python -m pytest tests/ --cov=src --cov-report=html
 | **模型量化** | GGUF (Q4_K_M, Q5_K_M) |
 | **向量数据库** | FAISS |
 | **Embedding** | sentence-transformers (BGE) |
-| **文档解析** | PyPDF2, pdfplumber, python-docx |
+| **文档解析** | PyPDF2, pdfplumber, python-docx, PyMuPDF |
+| **多模态 OCR** | Tesseract OCR, EasyOCR, Pillow |
 | **CLI 框架** | Typer + Rich |
 | **配置管理** | pydantic-settings |
+| **持久化** | SQLite (对话记录) |
 | **容器化** | Docker, Docker Compose |
 
 ## 🚧 后续规划
 
 - [ ] Web UI (Gradio/Streamlit)
-- [ ] 支持多模态文档 (图片 OCR)
+- [x] ~~支持多模态文档 (图片 OCR)~~ ✅ 已完成 (v1.2.0)
 - [ ] Agent 并行工具调用
 - [x] ~~对话记录持久化 (SQLite)~~ ✅ 已完成 (v1.1.0)
 - [ ] RESTful API 接口 (FastAPI)

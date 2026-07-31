@@ -12,6 +12,7 @@ AI Agent 智能助手 - 命令行交互界面
     python -m src.ui.cli ask "什么是AI?"     # 单次问答
     python -m src.ui.cli ingest ./docs/     # 导入文档
     python -m src.ui.cli search "关键词"     # 搜索知识库
+    python -m src.ui.cli ocr ./images/      # 图片OCR文字提取
     python -m src.ui.cli stats             # 查看状态
 """
 
@@ -71,10 +72,11 @@ def print_banner():
     """打印欢迎横幅"""
     banner = """
 +=========================================================+
-|       AI Agent 智能助手  v1.1.0                         |
+|       AI Agent 智能助手  v1.2.0                         |
 |                                                         |
 |  基于 LangChain + FAISS + GGUF 量化 + SQLite 持久化     |
 |  支持 思维链推理 · 多轮记忆 · RAG 文档问答 · 对话存储   |
+|  新增 图片OCR · 多模态文档 · 扫描版PDF            |
 |                                                         |
 |  输入 /help 查看命令  输入 /quit 退出                   |
 +=========================================================+
@@ -94,8 +96,9 @@ def chat():
     支持的功能:
     - 思维链推理与任务拆解
     - 多轮对话记忆（SQLite 持久化）
-    - 工具调用（计算器、文档搜索等）
+    - 工具调用（计算器、文档搜索、图片OCR等）
     - RAG 知识库问答
+    - 图片 OCR 文字提取
     - 对话历史管理与导出
 
     命令:
@@ -111,6 +114,8 @@ def chat():
     /dbstats    - 数据库统计
     /rag <q>    - RAG 增强问答
     /search     - 搜索知识库
+    /ocr <path> - 图片 OCR 文字提取
+    /ocrstatus  - OCR 引擎状态
     /quit       - 退出
     """
     print_banner()
@@ -229,7 +234,7 @@ def rag(question: str):
     if result.rag_context:
         console.print(Panel(
             result.rag_context[:1000],
-            title="📚 参考文档",
+            title="[Ref] 参考文档",
             border_style="dim",
         ))
 
@@ -272,7 +277,7 @@ def ingest(
         progress.add_task("[cyan]加载文档、切片、向量化...", total=None)
         count = retriever.ingest(str(path_obj))
 
-    console.print(f"\n[green]✅ 导入完成! 共 {count} 个分片已存入向量库[/green]")
+    console.print(f"\n[green][OK] 导入完成! 共 {count} 个分片已存入向量库[/green]")
     retriever.print_stats()
 
 
@@ -316,6 +321,152 @@ def search(
         table.add_row(str(i), source, content, f"{score:.2%}")
 
     console.print(table)
+
+
+@app.command()
+def ocr(
+    path: str = typer.Argument(..., help="图片文件路径或目录"),
+    backend: Optional[str] = typer.Option(None, "--backend", "-b", help="OCR 后端: tesseract / easyocr"),
+    languages: Optional[str] = typer.Option(None, "--lang", "-l", help="识别语言，逗号分隔，如 chi_sim,eng"),
+    no_preprocess: bool = typer.Option(False, "--no-preprocess", help="禁用图片预处理"),
+):
+    """
+    图片 OCR 文字提取
+
+    使用 OCR 技术从图片中提取文字，支持:
+    - 常见格式: PNG, JPG, BMP, TIFF, WEBP
+    - 多语言混合识别
+    - 自动图片预处理
+
+    Usage:
+        ai-agent ocr data/images/report.png
+        ai-agent ocr data/images/ --lang chi_sim,eng
+        ai-agent ocr scan.jpg --backend easyocr
+    """
+    from pathlib import Path
+    from src.rag.ocr_engine import OCREngine
+
+    path_obj = Path(path)
+
+    if not path_obj.exists():
+        console.print(f"[red]路径不存在: {path}[/red]")
+        raise typer.Exit(1)
+
+    # 解析语言
+    lang_list = None
+    if languages:
+        lang_list = [l.strip() for l in languages.split(",")]
+
+    # 初始化 OCR 引擎
+    try:
+        ocr_engine = OCREngine(
+            backend=backend,
+            languages=lang_list,
+            preprocess=not no_preprocess,
+        )
+    except Exception as e:
+        console.print(f"[red]OCR 引擎初始化失败: {e}[/red]")
+        console.print("[yellow]提示: 请安装 OCR 依赖[/yellow]")
+        console.print("[dim]  pip install pytesseract Pillow easyocr[/dim]")
+        console.print("[dim]  并安装 Tesseract 系统程序[/dim]")
+        console.print("[dim]  Windows: https://github.com/UB-Mannheim/tesseract/wiki[/dim]")
+        console.print("[dim]  Ubuntu:  sudo apt install tesseract-ocr tesseract-ocr-chi-sim[/dim]")
+        raise typer.Exit(1)
+
+    if not ocr_engine.is_available:
+        console.print("[red]没有可用的 OCR 后端！[/red]")
+        console.print("[yellow]请安装: Tesseract 或 EasyOCR[/yellow]")
+        raise typer.Exit(1)
+
+    # 显示 OCR 引擎状态
+    ocr_engine.print_status()
+
+    # 处理文件或目录
+    if path_obj.is_file():
+        files = [path_obj]
+    elif path_obj.is_dir():
+        files = []
+        for ext in OCREngine.SUPPORTED_IMAGE_FORMATS:
+            files.extend(path_obj.glob(f"*{ext}"))
+            files.extend(path_obj.glob(f"*{ext.upper()}"))
+        files = sorted(set(files))
+    else:
+        console.print(f"[red]路径类型不支持: {path}[/red]")
+        raise typer.Exit(1)
+
+    if not files:
+        console.print(f"[yellow]未找到图片文件[/yellow]")
+        return
+
+    console.print(f"[cyan]找到 {len(files)} 个图片文件[/cyan]\n")
+
+    for f in files:
+        console.print(f"[bold][IMG] {f.name}[/bold]")
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            transient=True,
+        ) as progress:
+            progress.add_task("[cyan]OCR 识别中...", total=None)
+            try:
+                text = ocr_engine.extract_text(str(f))
+            except Exception as e:
+                console.print(f"[red]  识别失败: {e}[/red]")
+                continue
+
+        if text.strip():
+            console.print(Panel(
+                text[:3000] + (f"\n\n... (共 {len(text)} 字符)" if len(text) > 3000 else ""),
+                title=f"识别结果 ({len(text)} 字符)",
+                border_style="green",
+            ))
+        else:
+            console.print("[dim]  未识别到文字内容[/dim]")
+        console.print()
+
+
+@app.command()
+def ocrstatus():
+    """查看 OCR 引擎状态和系统支持情况"""
+    from src.rag.ocr_engine import OCREngine
+
+    console.print("\n[bold]OCR 引擎检测[/bold]\n")
+
+    # 检查 Python 依赖
+    deps = {}
+    try: import pytesseract; deps["pytesseract"] = True
+    except: deps["pytesseract"] = False
+    try: import easyocr; deps["easyocr"] = True
+    except: deps["easyocr"] = False
+    try: import PIL; deps["Pillow"] = True
+    except: deps["Pillow"] = False
+    try: import fitz; deps["PyMuPDF (fitz)"] = True
+    except: deps["PyMuPDF (fitz)"] = False
+
+    console.print("  [bold]Python 依赖:[/bold]")
+    for name, ok in deps.items():
+        status = "[green][OK] 已安装[/green]" if ok else "[red][X] 未安装[/red]"
+        console.print(f"    {name}: {status}")
+
+    # 检查系统 Tesseract
+    tesseract_ver = OCREngine.check_system_tesseract()
+    if tesseract_ver:
+        console.print(f"\n  [bold]系统 Tesseract:[/bold] [green][OK] v{tesseract_ver}[/green]")
+    else:
+        console.print(f"\n  [bold]系统 Tesseract:[/bold] [yellow][X] 未检测到[/yellow]")
+        console.print("    安装: https://github.com/tesseract-ocr/tesseract")
+
+    # 完整的 OCR 引擎检测
+    try:
+        engine = OCREngine()
+        status = engine.status
+        console.print(f"\n  [bold]默认后端:[/bold] {status['backend']}")
+        console.print(f"  [bold]整体可用:[/bold] {'[green][OK] 可用[/green]' if engine.is_available else '[red][X] 不可用[/red]'}")
+    except Exception as e:
+        console.print(f"\n  [red]引擎检测失败: {e}[/red]")
+
+    console.print()
 
 
 @app.command()
@@ -390,10 +541,10 @@ def stats():
 @app.command()
 def version():
     """显示版本信息"""
-    console.print("AI Agent 智能助手 v1.1.0")
+    console.print("AI Agent 智能助手 v1.2.0")
     console.print("基于 LangChain + FAISS + llama.cpp + SQLite")
     console.print("支持 Qwen2-7B / Llama3-8B GGUF 量化部署")
-    console.print("新增: 对话记录 SQLite 持久化 · 多会话管理 · 历史导出")
+    console.print("新增: 多模态文档 OCR · 图片文字识别 · 扫描版PDF · 对话持久化")
 
 
 # ============================================
@@ -424,12 +575,18 @@ def handle_command(cmd: str, agent) -> Optional[str]:
   [cyan]/dbstats[/]    - 数据库统计信息
 
 [bold]知识库:[/bold]
-  [cyan]/search <关键词>[/] - FAISS 知识库搜索
+  [cyan]/search <关键词>[/]     - FAISS 知识库搜索
+  [cyan]/rag <问题>[/]          - RAG 增强问答
+
+[bold]多模态文档 OCR (v1.2.0):[/bold]
+  [cyan]/ocr <路径>[/]          - 图片 OCR 文字提取
+  [cyan]/ocrstatus[/]           - OCR 引擎状态检测
 
 [bold]示例:[/bold]
   直接输入问题即可进行对话
   /load abc123-def   载入历史会话继续对话
   /export md         导出当前对话为 Markdown
+  /ocr data/images/report.png   识别图片中的文字
 """
         console.print(Panel(help_text, title="帮助"))
         return None
@@ -444,7 +601,7 @@ def handle_command(cmd: str, agent) -> Optional[str]:
 
     elif cmd_lower in ("/reset", "/r"):
         agent.reset_memory()
-        console.print("[green]✅ 对话记忆已重置（数据库记录保留）[/green]")
+        console.print("[green][OK] 对话记忆已重置（数据库记录保留）[/green]")
         return None
 
     elif cmd_lower in ("/history", "/hist"):
@@ -501,6 +658,63 @@ def handle_command(cmd: str, agent) -> Optional[str]:
                     console.print("[yellow]未找到结果[/yellow]")
             except Exception as e:
                 console.print(f"[red]搜索失败: {e}[/red]")
+
+    # ============ 图片 OCR ============
+
+    elif cmd_lower in ("/ocrstatus", "/ocrok"):
+        try:
+            from src.rag.ocr_engine import OCREngine
+            # 检查系统 Tesseract
+            tesseract_ver = OCREngine.check_system_tesseract()
+            if tesseract_ver:
+                console.print(f"  [green][OK] Tesseract OCR v{tesseract_ver} 可用[/green]")
+            else:
+                console.print("  [yellow][X] Tesseract 未检测到[/yellow]")
+
+            # 完整状态
+            engine = OCREngine()
+            engine.print_status()
+        except Exception as e:
+            console.print(f"[red]OCR 状态检测失败: {e}[/red]")
+
+    elif cmd_lower.startswith("/ocr"):
+        image_path = cmd.replace("/ocr", "").strip()
+        if image_path:
+            try:
+                from src.rag.ocr_engine import OCREngine
+                from pathlib import Path
+
+                p = Path(image_path)
+                if not p.exists():
+                    alt = Path("data/documents") / image_path
+                    if alt.exists():
+                        image_path = str(alt)
+
+                engine = OCREngine()
+                if not engine.is_available:
+                    console.print("[red]没有可用的 OCR 后端[/red]")
+                    console.print("[dim]请安装 Tesseract 或 EasyOCR[/dim]")
+                else:
+                    with Progress(
+                        SpinnerColumn(),
+                        TextColumn("[progress.description]{task.description}"),
+                        transient=True,
+                    ) as progress:
+                        progress.add_task("[cyan]OCR 识别中...", total=None)
+                        text = engine.extract_text(image_path)
+
+                    if text.strip():
+                        console.print(Panel(
+                            text[:3000] + (f"\n\n... (共 {len(text)} 字符)" if len(text) > 3000 else ""),
+                            title=f"[IMG] {Path(image_path).name}",
+                            border_style="green",
+                        ))
+                    else:
+                        console.print("[dim]未识别到文字内容[/dim]")
+            except Exception as e:
+                console.print(f"[red]OCR 识别失败: {e}[/red]")
+        else:
+            console.print("[yellow]请指定图片路径: /ocr <图片路径>[/yellow]")
     else:
         console.print(f"[yellow]未知命令: {cmd}[/yellow] (输入 /help 查看帮助)")
 
@@ -523,7 +737,7 @@ def _cmd_list_sessions(agent) -> None:
         console.print("[dim]暂无历史会话[/dim]")
         return
 
-    table = Table(title="📋 历史会话列表", show_lines=False)
+    table = Table(title="[List] 历史会话列表", show_lines=False)
     table.add_column("ID (简写)", style="dim", width=12)
     table.add_column("标题", style="cyan", max_width=40)
     table.add_column("消息数", justify="right", width=7)
@@ -554,7 +768,7 @@ def _cmd_new_session(agent) -> None:
     if db:
         new_id = db.create_session()
         agent.memory_manager._session_id = new_id
-        console.print(f"[green]✅ 新会话已创建: {new_id}[/green]")
+        console.print(f"[green][OK] 新会话已创建: {new_id}[/green]")
     else:
         console.print("[yellow]数据库未启用，仅清空了内存中的对话[/yellow]")
 
@@ -593,7 +807,7 @@ def _cmd_load_session(agent, session_id: str) -> None:
         title = session.get("title", "?") if session else "?"
 
         console.print(
-            f"[green]✅ 已载入会话: [bold]{title}[/bold][/green]"
+            f"[green][OK] 已载入会话: [bold]{title}[/bold][/green]"
         )
         console.print(f"[dim]ID: {actual_id} | 消息数: {count}[/dim]")
         console.print("[dim]对话上下文已恢复，可直接继续对话[/dim]")
@@ -628,7 +842,7 @@ def _cmd_export_session(agent, fmt: str) -> None:
 
     try:
         db.export_session_to_file(session_id, str(output_path), format=fmt_name)
-        console.print(f"[green]✅ 会话已导出到: {output_path}[/green]")
+        console.print(f"[green][OK] 会话已导出到: {output_path}[/green]")
     except Exception as e:
         console.print(f"[red]导出失败: {e}[/red]")
 
@@ -649,10 +863,10 @@ def _cmd_search_history(agent, keyword: str) -> None:
         console.print(f"[yellow]未找到包含 '{keyword}' 的消息[/yellow]")
         return
 
-    console.print(f"\n[bold]🔍 搜索 '{keyword}' 结果 ({len(results)} 条):[/bold]\n")
+    console.print(f"\n[bold][Search] '{keyword}' 结果 ({len(results)} 条):[/bold]\n")
 
     for i, r in enumerate(results, 1):
-        role_icon = {"user": "👤", "assistant": "🤖"}.get(r["role"], "❓")
+        role_icon = {"user": "[U]", "assistant": "[AI]"}.get(r["role"], "[?]")
         session_title = r.get("session_title", "?")
         time_str = r["created_at"][:19].replace("T", " ") if r.get("created_at") else "?"
         content = r["content"][:150] + ("..." if len(r.get("content", "")) > 150 else "")
@@ -675,7 +889,7 @@ def _cmd_db_stats(agent) -> None:
 
     stats = db.get_stats()
 
-    console.print("\n[bold]📊 SQLite 数据库统计[/bold]")
+    console.print("\n[bold][Stats] SQLite 数据库统计[/bold]")
     console.print(f"  会话总数:   {stats['session_count']}")
     console.print(f"  消息总数:   {stats['message_count']}")
     console.print(f"  预估 Token: {stats['estimated_tokens']:,}")

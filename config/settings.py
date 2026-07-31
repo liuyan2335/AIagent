@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     RETRIEVAL_TOP_K: int = 4
     SIMILARITY_THRESHOLD: float = 0.65
 
+    # ============ OCR 配置 ============
+    OCR_BACKEND: str = "tesseract"           # tesseract / easyocr
+    OCR_LANGUAGES: list = ["chi_sim", "eng"] # 识别语言 (Tesseract 格式)
+    TESSERACT_CMD: str = ""                  # Tesseract 可执行文件路径 (空=自动检测)
+    OCR_DPI: int = 300                        # 图片渲染 DPI（用于 PDF 页面转换）
+    OCR_PREPROCESS: bool = True              # 是否启用图片预处理 (灰度化/增强/降噪)
+    OCR_FORMATS: list = [".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".webp"]
+    OCR_SCANNED_PDF_MODE: bool = True        # 对无文本层的 PDF 自动启用 OCR
+
     # ============ 存储配置 ============
     CHAT_DB_PATH: str = "./data/chat_history.db"
     AUTO_SAVE_CHAT: bool = True
