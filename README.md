@@ -35,8 +35,8 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│                      CLI / API 层                             │
-│              (Rich 终端界面 / Typer 命令行)                   │
+│                    CLI / Web UI 层                            │
+│           (Rich 终端界面 / Gradio Web 交互界面)               │
 ├──────────────────────────────────────────────────────────────┤
 │                    AI Agent 核心层                            │
 │  ┌─────────────┐  ┌──────────┐  ┌─────────────────────────┐ │
@@ -143,6 +143,12 @@ bash scripts/download_model.sh llama3
 ### 5. 启动
 
 ```bash
+# === Web UI 模式 (推荐) ===
+python main.py web                    # 浏览器访问 http://127.0.0.1:7860
+python main.py web --port 8080        # 指定端口
+python main.py web --share            # 创建公网分享链接
+
+# === CLI 模式 ===
 # 交互式对话模式
 python main.py
 
@@ -280,6 +286,26 @@ db.export_session_to_file(session_id, "chat_export.md", format="markdown")
 ```
 
 ## 🎯 使用示例
+
+### 🌐 Web UI (v1.3.0 新增)
+
+```bash
+# 启动 Web 界面
+python main.py web
+
+# 浏览器自动打开 http://127.0.0.1:7860
+```
+
+**六大功能模块:**
+
+| Tab | 功能 | 说明 |
+|-----|------|------|
+| 💬 AI 对话 | 多轮对话 + 思维链推理 | Agent 自动拆解任务、调用工具 |
+| 📚 RAG 问答 | 知识库增强问答 | 检索本地文档后生成回答，减少幻觉 |
+| 📁 文档管理 | 上传 + 搜索 | 支持 PDF/TXT/MD/DOCX 导入 FAISS 向量库 |
+| 🔍 OCR 识别 | 图片文字提取 | Tesseract/EasyOCR 双引擎 |
+| 💾 会话管理 | 历史会话 | 多会话切换、导出 JSON/Markdown |
+| 📊 系统状态 | 运行状态 | 模型、知识库、数据库实时状态 |
 
 ### 🖼️ 多模态文档 OCR (v1.2.0)
 
@@ -436,13 +462,14 @@ python -m pytest tests/ --cov=src --cov-report=html
 | **文档解析** | PyPDF2, pdfplumber, python-docx, PyMuPDF |
 | **多模态 OCR** | Tesseract OCR, EasyOCR, Pillow |
 | **CLI 框架** | Typer + Rich |
+| **Web UI** | Gradio 4.x |
 | **配置管理** | pydantic-settings |
 | **持久化** | SQLite (对话记录) |
 | **容器化** | Docker, Docker Compose |
 
 ## 🚧 后续规划
 
-- [ ] Web UI (Gradio/Streamlit)
+- [x] ~~Web UI (Gradio)~~ ✅ 已完成 (v1.3.0)
 - [x] ~~支持多模态文档 (图片 OCR)~~ ✅ 已完成 (v1.2.0)
 - [ ] Agent 并行工具调用
 - [x] ~~对话记录持久化 (SQLite)~~ ✅ 已完成 (v1.1.0)

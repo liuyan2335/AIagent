@@ -539,12 +539,47 @@ def stats():
 
 
 @app.command()
+def web(
+    port: int = typer.Option(7860, "--port", "-p", help="Web 服务端口"),
+    host: str = typer.Option("127.0.0.1", "--host", help="监听地址"),
+    share: bool = typer.Option(False, "--share", help="创建 Gradio 公网分享链接"),
+):
+    """
+    启动 Gradio Web UI
+
+    提供图形化的 Web 交互界面，功能包括:
+    - AI 多轮对话 (思维链推理)
+    - RAG 知识库问答
+    - 文档管理 (导入/搜索)
+    - 图片 OCR 文字提取
+    - 会话历史管理
+    - 系统状态监控
+
+    Usage:
+        ai-agent web                    # 默认 http://127.0.0.1:7860
+        ai-agent web --port 8080        # 指定端口
+        ai-agent web --share            # 创建公网分享链接
+        ai-agent web --host 0.0.0.0     # 允许外部访问
+    """
+    try:
+        from src.ui.webui import launch_webui
+        launch_webui(host=host, port=port, share=share)
+    except ImportError as e:
+        console.print(f"[red]无法导入 Gradio Web UI 模块: {e}[/red]")
+        console.print("[yellow]请安装依赖: pip install gradio pandas[/yellow]")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[red]启动 Web UI 失败: {e}[/red]")
+        raise typer.Exit(1)
+
+
+@app.command()
 def version():
     """显示版本信息"""
-    console.print("AI Agent 智能助手 v1.2.0")
-    console.print("基于 LangChain + FAISS + llama.cpp + SQLite")
+    console.print("AI Agent 智能助手 v1.3.0")
+    console.print("基于 LangChain + FAISS + llama.cpp + SQLite + Gradio")
     console.print("支持 Qwen2-7B / Llama3-8B GGUF 量化部署")
-    console.print("新增: 多模态文档 OCR · 图片文字识别 · 扫描版PDF · 对话持久化")
+    console.print("新增: Web UI (Gradio) · 多模态文档 OCR · 图片文字识别 · 对话持久化")
 
 
 # ============================================
